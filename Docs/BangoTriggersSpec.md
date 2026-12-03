@@ -39,7 +39,7 @@ Built-in sources:
 | Source | Settings | Returns |
 |---|---|---|
 | **Actor Class** | Classes (a list) | Every actor of those classes, or their subclasses. |
-| **Bango IDs** | Names (a list, without `@`) | The actors with those Bango IDs, looked up in the Bango registry at each check. IDs not registered yet return nothing. |
+| **Bango IDs** | Names (a list of Bango ID names, edited with BangoScripts' ID name box) | The actors with those Bango IDs, looked up in the Bango registry at each check. IDs not registered yet return nothing. |
 | **Players** | — | Every pawn controlled by a player. |
 | **Local Players** | — | The pawns of this machine's local players (split-screen: several). On a server, only the host's own. |
 

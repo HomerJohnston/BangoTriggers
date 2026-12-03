@@ -30,7 +30,7 @@ void FBangoIDsSource::Gather(const UBangoTriggerComponent& Trigger, TArray<AActo
 {
 	if (const UBangoActorRegistry* Registry = UBangoActorRegistry::Get(&Trigger))
 	{
-		for (const FString& Name : Names)
+		for (const FBangoIDName& Name : Names)
 		{
 			if (AActor* Actor = Registry->FindActor(Name))
 			{

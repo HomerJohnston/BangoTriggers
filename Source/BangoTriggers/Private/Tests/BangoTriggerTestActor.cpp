@@ -51,7 +51,7 @@ void UBangoTriggerTestListener::Add(const TCHAR* What, const TArray<AActor*>& Ac
 	for (const AActor* Actor : Activators)
 	{
 		const UBangoIDActorComponent* ID = Actor ? Actor->FindComponentByClass<UBangoIDActorComponent>() : nullptr;
-		Names.Add(ID ? ID->BangoName.ToString() : (Actor ? Actor->GetName() : FString(TEXT("nil"))));
+		Names.Add(ID ? ID->BangoName.Name.ToString() : (Actor ? Actor->GetName() : FString(TEXT("nil"))));
 	}
 	Events.Add(FString::Printf(TEXT("%s:%s"), What, *FString::Join(Names, TEXT(","))));
 }

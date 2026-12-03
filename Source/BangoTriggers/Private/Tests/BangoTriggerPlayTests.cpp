@@ -136,7 +136,7 @@ namespace BangoTriggerPlayTestsPrivate
 		return TInstancedStruct<FBangoActivatorSource>::Make<FBangoActorClassSource>(Source);
 	}
 
-	TInstancedStruct<FBangoActivatorSource> IDs(const TArray<FString>& Names)
+	TInstancedStruct<FBangoActivatorSource> IDs(const TArray<FBangoIDName>& Names)
 	{
 		FBangoIDsSource Source;
 		Source.Names = Names;

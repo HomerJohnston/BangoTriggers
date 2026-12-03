@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "BangoIDName.h"
 #include "Templates/SubclassOf.h"
 #include "BangoActivatorSource.generated.h"
 
@@ -42,9 +43,9 @@ struct BANGOTRIGGERS_API FBangoIDsSource : public FBangoActivatorSource
 {
 	GENERATED_BODY()
 
-	/** Bango ID names, without the @. */
+	/** Bango ID names. */
 	UPROPERTY(EditAnywhere, Category = "Source")
-	TArray<FString> Names;
+	TArray<FBangoIDName> Names;
 
 	virtual void Gather(const UBangoTriggerComponent& Trigger, TArray<AActor*>& OutActors) const override;
 };
