@@ -157,6 +157,17 @@ For each change, the order is always: **Out, In, then Activated or Deactivated.*
 
 The trigger activates only on a change from not met to met: someone standing in the area doesn't activate it again and again.
 
+### Waiting for transition scripts
+On Activated and On Deactivated (the **transition scripts**) may be latent: a door's opening animation, a cutscene. By default (**Transition Scripts Interruptible** off), a trigger doesn't switch while the script of its last switch is still running, so such a script never runs twice at once:
+- While **On Activated** is running, the trigger stays **Active** even if the Rule stops being met. While **On Deactivated** is running, it stays deactivated (**Idle**) even if the Rule is met. It's **held** (**Is Transition Held**).
+- **On Activator In** and **On Activator Out** still run as actors come and go: they're about who's there, not about the trigger's state.
+- The frame after the script ends, it tests the Rule again. If it should still switch, it does as usual (its timer, then the other script), with `_activators` being those who changed while it was held and still have (left, for a deactivation; joined, for an activation). If the Rule went back meanwhile (the player left and came back), nothing happens.
+- While held, no timer runs: the Deactivation Timer starts once On Activated has ended, and the Activation Timer once On Deactivated has.
+- **Force Activate** and **Force Deactivate** never wait, and an Undetermined trigger always settles (section 7, Start State). A manual trigger is only forced, so it never waits.
+- A script that never ends (a loop) holds its trigger for good: end it with `Abort`, or turn the setting on.
+
+With **Transition Scripts Interruptible** on, the trigger switches whenever the Rule says, as soon as its timer ends, and the other script can stop the running one with `_activatedScriptHandle` or `_deactivatedScriptHandle` (section 8). For a light whose On Activated fades it in: walking out halfway should start the fade out at once.
+
 ### Start State
 **Start State** says what the trigger is when play begins:
 - **Deactivated** (default): it starts idle. Nothing runs until the Rule is first met, so if it isn't met at the start, On Deactivated never runs.
@@ -194,7 +205,7 @@ The scripts belong to the trigger's actor: **`self`** is the actor (the door). T
 | `_activatedScriptHandle` | `int` | On Deactivated only: the id of the last On Activated script, if it's still running; otherwise `0`. |
 | `_initial` | `bool` | On Activated and On Deactivated only: `true` when an Undetermined trigger is settling into its first state (section 7, Start State), as play begins or after a reset; otherwise `false`. |
 
-The two handles let On Activated and On Deactivated, which may be running latent commands, stop each other: `Abort(_deactivatedScriptHandle);` (BangoSpec section 7). A handle is never `nil`, because `Abort(nil)` would stop the script calling it; `Abort(0)` does nothing, so no check is needed. The handle is that of the script started by the trigger's most recent other event. The new script gets it as soon as it starts, before its first command runs.
+The two handles let On Activated and On Deactivated, which may be running latent commands, stop each other (with **Transition Scripts Interruptible** on; off, the trigger waits for the running one to end, section 7, so the handle is `0` unless the trigger was forced, or is settling after a reset): `Abort(_deactivatedScriptHandle);` (BangoSpec section 7). A handle is never `nil`, because `Abort(nil)` would stop the script calling it; `Abort(0)` does nothing, so no check is needed. The handle is that of the script started by the trigger's most recent other event. The new script gets it as soon as it starts, before its first command runs.
 
 ```
 // On Deactivated: stop the alarm loop On Activated started, then fade out.
@@ -235,7 +246,7 @@ forEach (_a in _activators)
 // On Activator Out
 forEach (_a in _activators)
 {
-	if (IsNil(_a))
+	if (isNil(_a))
 	{
 		self Say("Bye!");
 		continue;
@@ -330,14 +341,15 @@ Events (multicast delegates on the trigger component), each fired just after its
 - **On Activated**, **On Deactivated**: these also have **Initial**, as the scripts' `_initial` (section 7, Start State).
 
 Functions:
-- **Set Trigger Enabled** (bool), **Is Trigger Enabled**: a disabled trigger doesn't check, and its timers pause; it keeps its state. **Start Enabled** sets it when play begins.
+- **Set Trigger Enabled** (bool), **Is Trigger Enabled**: a disabled trigger doesn't check, and its timers pause; it keeps its state. **Start Disabled** (default off) makes it start play disabled.
 - **Get Trigger State**: Undetermined (not settled yet, section 7), Idle, Activating (Activation Timer running), Active, Deactivating (Deactivation Timer running) or Finished. **Is Trigger Active**: Active or Deactivating.
 - **Get Activation Count**.
+- **Is Transition Held**: it should switch, but is waiting for On Activated or On Deactivated to end (section 7, Waiting for transition scripts).
 - **Get Activated Script Handle**, **Get Deactivated Script Handle**: the last On Activated and On Deactivated scripts started (they may have ended since); for **Terminate Bango Script** or **Is Bango Script Running**. Invalid if none has started.
 - **Get Actual Activators**, **Get Potential Activators**, **Get Gathered Actors**: the sets from the last check.
 - **Is Manual Trigger**: no sources and an empty Condition (section 5, Manual triggers).
-- **Force Activate**: activates now (counts as an activation) if it isn't active or finished; `_activators` is empty.
-- **Force Deactivate**: deactivates now if it's active or Undetermined.
+- **Force Activate**: activates now (counts as an activation) if it isn't active or finished; `_activators` is empty. It doesn't wait for a running On Deactivated.
+- **Force Deactivate**: deactivates now if it's active or Undetermined. It doesn't wait for a running On Activated.
 - **Reset Trigger**: back to its Start State (Idle, or Undetermined) with no activations and empty sets. Nothing is run now; an Undetermined trigger settles again at its next check.
 
 These are the component's own, so scripts can use them with `call` (`_trigger call ForceDeactivate();`). They're named apart from the engine's component **activation** (`Activate`, `Deactivate`, `Is Active`, **Auto Activate**, which are hidden in the details panel): those mean the component is running, not that the trigger is active, and a trigger ignores them.
@@ -360,7 +372,7 @@ These are the component's own, so scripts can use them with `call` (`_trigger ca
 The **Bango Triggers** show flag (Show > Developer > Bango Triggers in the editor and in play-in-editor, or `ShowFlag.BangoTriggers 1` in the console; not in shipping builds) draws every trigger in the viewport's world, over everything:
 - **While playing**, each trigger's regions in its state's colour: grey Idle, yellow Undetermined, orange Activating, green Active, blue Deactivating, dark Finished. A disabled trigger, or one that isn't running here (Runs On), is faint.
 - A line from the trigger to each actor it has gathered: **green**, actual; **red**, potential but its Condition is false; **grey**, not in the right place.
-- A label over it: its name; its state (and "disabled"); with sources, how many are actual, potential and gathered, and its Rule and whether it's met (with none, whether the Condition is; "Manual" for a manual trigger); a running timer's time left ("Activates in 1.4s", "paused" while disabled); its activations ("Activations 1 / 3").
+- A label over it: its name; its state (and "disabled"); "Held: On Activated running" (or On Deactivated) while it waits for a transition script; with sources, how many are actual, potential and gathered, and its Rule and whether it's met (with none, whether the Condition is; "Manual" for a manual trigger); a running timer's time left ("Activates in 1.4s", "paused" while disabled); its activations ("Activations 1 / 3").
 - **In the editor**, where the regions are drawn anyway: just a label with its name and Start State.
 - It's drawn by the debug draw service on the viewport's canvas: a trigger gets nothing added, and it costs nothing while the flag is off.
 

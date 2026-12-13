@@ -213,6 +213,10 @@ namespace
 			StateLine += TEXT(" (disabled)");
 		}
 		Lines.Add(StateLine);
+		if (Trigger.IsTransitionHeld())
+		{
+			Lines.Add(State == EBangoTriggerState::Active ? TEXT("Held: On Activated running") : TEXT("Held: On Deactivated running"));
+		}
 
 		const TCHAR* Met = Trigger.IsRuleMet() ? TEXT("met") : TEXT("not met");
 		if (Trigger.IsManualTrigger())

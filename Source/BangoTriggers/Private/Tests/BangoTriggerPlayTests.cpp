@@ -158,6 +158,8 @@ namespace BangoTriggerPlayTestsPrivate
 
 using namespace BangoTriggerPlayTestsPrivate;
 
+// A test's name must never be the start of another's ("Manual" and "Manual.Undetermined"): the automation tree makes
+// "Manual" a group then, and never runs that test. Name them all as leaves ("Manual.Forced").
 #define BANGO_TRIGGER_PLAY_TEST(Class, Name) \
 	IMPLEMENT_SIMPLE_AUTOMATION_TEST(Class, "Triggers.Play." Name, EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
@@ -337,7 +339,9 @@ bool FBangoTriggersPlayScriptHandlesTest::RunTest(const FString& Parameters)
 	{
 		T.Sources.Add(TestActors());
 		T.Regions.Add(Box200());
-		// Each stops the other (Abort(0) does nothing), then waits, so it's still running when the other starts.
+		// Each stops the other (Abort(0) does nothing), then waits, so it's still running when the other starts: so they
+		// must be interruptible, or the trigger would wait for them.
+		T.bTransitionScriptsInterruptible = true;
 		T.ActivatedScript.Source = TEXT("global int seenDeact = -1;\nseenDeact = _deactivatedScriptHandle;\nAbort(_deactivatedScriptHandle);\nSleep(100);");
 		T.DeactivatedScript.Source = TEXT("global int seenAct = -1;\nseenAct = _activatedScriptHandle;\nAbort(_activatedScriptHandle);\nSleep(100);");
 	});
@@ -365,6 +369,134 @@ bool FBangoTriggersPlayScriptHandlesTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("On Activated got On Deactivated's id"), W.GetGlobalInt(TEXT("seenDeact")), Deactivated.Id);
 	TestFalse(TEXT("On Activated stopped On Deactivated"), Scripts->IsRunning(Deactivated));
 	TestTrue(TEXT("A new On Activated is running"), Scripts->IsRunning(Trigger->GetActivatedScriptHandle()));
+	return true;
+}
+
+BANGO_TRIGGER_PLAY_TEST(FBangoTriggersPlayHoldActivatedTest, "Hold.Activated")
+
+bool FBangoTriggersPlayHoldActivatedTest::RunTest(const FString& Parameters)
+{
+	// On Activated is latent: leaving and coming back while it runs doesn't run it again.
+	FPlayWorld W;
+	ABangoTriggerTestActor* A = W.Spawn(TEXT("a"), Outside);
+	UBangoTriggerComponent* Trigger = W.SpawnTrigger([](UBangoTriggerComponent& T)
+	{
+		T.Sources.Add(TestActors());
+		T.Regions.Add(Box200());
+		T.ActivatedScript.Source = TEXT("global int runs = 0;\nruns = runs + 1;\nSleep(2);");
+	});
+
+	A->SetActorLocation(Inside);
+	W.Tick();
+	TestEqual(TEXT("Enter: activated"), W.Listener->Take(), FString(TEXT("In:a|Activated:a")));
+
+	A->SetActorLocation(Outside);
+	W.Tick();
+	TestEqual(TEXT("Leave while it runs: only Out"), W.Listener->Take(), FString(TEXT("Out:a")));
+	TestTrue(TEXT("Still active"), Trigger->IsTriggerActive());
+	TestTrue(TEXT("Held"), Trigger->IsTransitionHeld());
+
+	A->SetActorLocation(Inside);
+	W.Tick();
+	TestEqual(TEXT("Back while it runs: only In"), W.Listener->Take(), FString(TEXT("In:a")));
+	TestFalse(TEXT("Not held: the Rule is met again"), Trigger->IsTransitionHeld());
+
+	A->SetActorLocation(Outside);
+	W.Tick();
+	TestEqual(TEXT("Leave again: only Out"), W.Listener->Take(), FString(TEXT("Out:a")));
+
+	W.Tick(25);
+	TestEqual(TEXT("Script ended: deactivated, about a"), W.Listener->Take(), FString(TEXT("Deactivated:a")));
+	TestFalse(TEXT("Not active"), Trigger->IsTriggerActive());
+	TestFalse(TEXT("Not held"), Trigger->IsTransitionHeld());
+	TestEqual(TEXT("On Activated ran once"), W.GetGlobalInt(TEXT("runs")), 1);
+	TestEqual(TEXT("Activated once"), Trigger->GetActivationCount(), 1);
+	return true;
+}
+
+BANGO_TRIGGER_PLAY_TEST(FBangoTriggersPlayHoldStaysTest, "Hold.Stays")
+
+bool FBangoTriggersPlayHoldStaysTest::RunTest(const FString& Parameters)
+{
+	// Back inside before On Activated ends: it just stays active.
+	FPlayWorld W;
+	ABangoTriggerTestActor* A = W.Spawn(TEXT("a"), Outside);
+	UBangoTriggerComponent* Trigger = W.SpawnTrigger([](UBangoTriggerComponent& T)
+	{
+		T.Sources.Add(TestActors());
+		T.Regions.Add(Box200());
+		T.ActivatedScript.Source = TEXT("Sleep(2);");
+	});
+
+	A->SetActorLocation(Inside);
+	W.Tick();
+	A->SetActorLocation(Outside);
+	W.Tick();
+	A->SetActorLocation(Inside);
+	W.Tick();
+	W.Listener->Take();
+
+	W.Tick(25);
+	TestEqual(TEXT("Script ended: nothing"), W.Listener->Take(), FString());
+	TestTrue(TEXT("Still active"), Trigger->IsTriggerActive());
+	return true;
+}
+
+BANGO_TRIGGER_PLAY_TEST(FBangoTriggersPlayHoldDeactivatedTest, "Hold.Deactivated")
+
+bool FBangoTriggersPlayHoldDeactivatedTest::RunTest(const FString& Parameters)
+{
+	// On Deactivated is latent: coming back while it runs waits for it, then activates.
+	FPlayWorld W;
+	ABangoTriggerTestActor* A = W.Spawn(TEXT("a"), Inside);
+	UBangoTriggerComponent* Trigger = W.SpawnTrigger([](UBangoTriggerComponent& T)
+	{
+		T.Sources.Add(TestActors());
+		T.Regions.Add(Box200());
+		T.DeactivatedScript.Source = TEXT("Sleep(2);");
+	});
+
+	W.Tick();
+	A->SetActorLocation(Outside);
+	W.Tick();
+	TestEqual(TEXT("Activated, then deactivated"), W.Listener->Take(), FString(TEXT("In:a|Activated:a|Out:a|Deactivated:a")));
+
+	A->SetActorLocation(Inside);
+	W.Tick();
+	TestEqual(TEXT("Back while it runs: only In"), W.Listener->Take(), FString(TEXT("In:a")));
+	TestFalse(TEXT("Not active"), Trigger->IsTriggerActive());
+	TestTrue(TEXT("Held"), Trigger->IsTransitionHeld());
+
+	W.Tick(25);
+	TestEqual(TEXT("Script ended: activated, about a"), W.Listener->Take(), FString(TEXT("Activated:a")));
+	TestTrue(TEXT("Active"), Trigger->IsTriggerActive());
+	return true;
+}
+
+BANGO_TRIGGER_PLAY_TEST(FBangoTriggersPlayHoldForceTest, "Hold.Force")
+
+bool FBangoTriggersPlayHoldForceTest::RunTest(const FString& Parameters)
+{
+	// Force Deactivate doesn't wait.
+	FPlayWorld W;
+	ABangoTriggerTestActor* A = W.Spawn(TEXT("a"), Inside);
+	UBangoTriggerComponent* Trigger = W.SpawnTrigger([](UBangoTriggerComponent& T)
+	{
+		T.Sources.Add(TestActors());
+		T.Regions.Add(Box200());
+		T.ActivatedScript.Source = TEXT("Sleep(2);");
+	});
+
+	W.Tick();
+	A->SetActorLocation(Outside);
+	W.Tick();
+	TestTrue(TEXT("Held"), Trigger->IsTransitionHeld());
+	W.Listener->Take();
+
+	Trigger->ForceDeactivate();
+	TestEqual(TEXT("Forced: deactivated at once"), W.Listener->Take(), FString(TEXT("Deactivated:")));
+	TestFalse(TEXT("Not active"), Trigger->IsTriggerActive());
+	TestFalse(TEXT("Not held"), Trigger->IsTransitionHeld());
 	return true;
 }
 
@@ -423,7 +555,7 @@ bool FBangoTriggersPlaySelfAndTriggerTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-BANGO_TRIGGER_PLAY_TEST(FBangoTriggersPlayManualTest, "Manual")
+BANGO_TRIGGER_PLAY_TEST(FBangoTriggersPlayManualTest, "Manual.Forced")
 
 bool FBangoTriggersPlayManualTest::RunTest(const FString& Parameters)
 {
@@ -647,7 +779,7 @@ bool FBangoTriggersPlayStartUndeterminedLaterTest::RunTest(const FString& Parame
 	UBangoTriggerComponent* Trigger = W.SpawnTrigger([](UBangoTriggerComponent& T)
 	{
 		T.StartState = EBangoTriggerStartState::Undetermined;
-		T.bStartEnabled = false;
+		T.bStartDisabled = true;
 		T.Sources.Add(TestActors());
 		T.Regions.Add(Box200());
 	});
@@ -709,7 +841,7 @@ namespace
 	}
 }
 
-BANGO_TRIGGER_PLAY_TEST(FBangoTriggersPlayConstantsTest, "Constants")
+BANGO_TRIGGER_PLAY_TEST(FBangoTriggersPlayConstantsTest, "Constants.Values")
 
 bool FBangoTriggersPlayConstantsTest::RunTest(const FString& Parameters)
 {
@@ -734,7 +866,7 @@ bool FBangoTriggersPlayConstantsTest::RunTest(const FString& Parameters)
 		// The Condition is only true while the global reaches the constant.
 		T.Condition.Source = TEXT("have >= _need");
 		T.ActivatorInScript.Source = TEXT("global float inRed = 0;\ninRed = _red.x;");
-		T.ActivatedScript.Source = TEXT("global int lampOk = 0;\nif (_lamp == @lamp && _lamps[0] == @bulb && IsNil(_lamps[1]) && !_initial) { lampOk = 1; }");
+		T.ActivatedScript.Source = TEXT("global int lampOk = 0;\nif (_lamp == @lamp && _lamps[0] == @bulb && isNil(_lamps[1]) && !_initial) { lampOk = 1; }");
 		T.DeactivatedScript.Source = TEXT("global float outRed = 0;\noutRed = _red.x + _need;");
 	});
 	W.SetGlobal(TEXT("have"), FBangoValue::MakeInt(0));

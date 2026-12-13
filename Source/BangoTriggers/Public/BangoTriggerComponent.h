@@ -46,9 +46,9 @@ public:
 
 	// ---- Settings ----
 
-	/** A disabled trigger doesn't check, and its timers pause, but it keeps its state. */
+	/** Starts play disabled, until Set Trigger Enabled. A disabled trigger doesn't check, and its timers pause, but it keeps its state. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Trigger")
-	bool bStartEnabled = true;
+	bool bStartDisabled = false;
 
 	/**
 	 * Deactivated: it starts idle, and nothing runs until the Rule is first met. Undetermined: for things whose own
@@ -151,6 +151,16 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Trigger|Scripts", meta = (DisplayName = "On Deactivated"))
 	FBangoInlineScript DeactivatedScript;
 
+	/**
+	 * Off (the default): while On Activated is running, the trigger stays active even if the Rule stops being met, and
+	 * while On Deactivated is running, it stays deactivated even if the Rule is met; so a latent script never runs twice
+	 * at once. When the script ends, the trigger checks the Rule again. On: the trigger switches whenever the Rule says,
+	 * and the other script can stop the running one with _activatedScriptHandle or _deactivatedScriptHandle. Force
+	 * Activate and Force Deactivate always switch it, and an Undetermined trigger always settles.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Trigger|Scripts", meta = (DisplayName = "Transition Scripts Interruptible"))
+	bool bTransitionScriptsInterruptible = false;
+
 	// ---- Events ----
 
 	UPROPERTY(BlueprintAssignable, Category = "Trigger")
@@ -182,6 +192,13 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Bango|Trigger")
 	int32 GetActivationCount() const { return ActivationCount; }
+
+	/**
+	 * True while the trigger should switch but is waiting for its On Activated or On Deactivated script to end (Transition
+	 * Scripts Interruptible off).
+	 */
+	UFUNCTION(BlueprintPure, Category = "Bango|Trigger")
+	bool IsTransitionHeld() const { return bTransitionHeld; }
 
 	/**
 	 * True with no sources and an empty Condition: a manual trigger. It never checks or watches anything; only Force
@@ -330,6 +347,13 @@ private:
 	void RunActivatorEvents(const TArray<FChangedActor>& Left, const TArray<FChangedActor>& Joined);
 
 	void UpdateRule(const TArray<FChangedActor>& Changed);
+	/**
+	 * True if starting to activate (bActivating) or deactivate must wait: the script of the trigger's last switch is
+	 * still running, and Transition Scripts Interruptible is off.
+	 */
+	bool MustHold(bool bActivating) const;
+	/** Once the script holding the trigger has ended: tests the Rule again, with the actors that changed while it was held. */
+	void ReleaseHold();
 	void StartActivation(double Now);
 	void StartDeactivation(double Now);
 	void FinishTimer();
@@ -374,6 +398,10 @@ private:
 	double PausedTimerLeft = -1.0;
 	/** The change that started the running timer: the activated or deactivated event's _activators. */
 	TArray<FChangedActor> PendingChanged;
+	/** Waiting for a transition script to end (IsTransitionHeld). */
+	bool bTransitionHeld = false;
+	/** The actors that changed while held, each once: the next activated or deactivated event's _activators, if still so. */
+	TArray<FChangedActor> HeldChanged;
 
 	TArray<TWeakObjectPtr<AActor>> Gathered;
 	TArray<FPotentialActor> Potential;

@@ -246,7 +246,7 @@ void UBangoTriggerComponent::BeginPlay()
 {
 	Super::BeginPlay();
 
-	bEnabled = bStartEnabled;
+	bEnabled = !bStartDisabled;
 	State = GetStartingState();
 	ActivationCount = 0;
 	bRunning = ShouldRunHere();
@@ -487,6 +487,16 @@ void UBangoTriggerComponent::TickTrigger(double Now)
 		return;
 	}
 
+	// Waiting for a transition script: it switches (or not) the frame after the script ends.
+	if (bTransitionHeld && !MustHold(State == EBangoTriggerState::Idle))
+	{
+		ReleaseHold();
+		if (!IsStillRunning())
+		{
+			return;
+		}
+	}
+
 	if (IsManualTrigger())
 	{
 		// Nothing to check or watch; it only settles, once, if it starts Undetermined.
@@ -690,7 +700,27 @@ void UBangoTriggerComponent::UpdateRule(const TArray<FChangedActor>& Changed)
 		return;
 	}
 	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
-	switch (BangoTriggerLogic::NextStep(State, IsRuleMet(), ActivationTimer.Mode, DeactivationTimer.Mode))
+	const BangoTriggerLogic::EStep Step = BangoTriggerLogic::NextStep(State, IsRuleMet(), ActivationTimer.Mode, DeactivationTimer.Mode);
+
+	const bool bStarting = Step == BangoTriggerLogic::EStep::StartActivation || Step == BangoTriggerLogic::EStep::StartDeactivation;
+	if (bStarting && MustHold(Step == BangoTriggerLogic::EStep::StartActivation))
+	{
+		// Its last switch's script is still running: stay as it is, remembering who changed, until that script ends.
+		bTransitionHeld = true;
+		for (const FChangedActor& Entry : Changed)
+		{
+			if (!HeldChanged.ContainsByPredicate([&Entry](const FChangedActor& Held) { return Held.Actor == Entry.Actor; }))
+			{
+				HeldChanged.Add(Entry);
+			}
+		}
+		return;
+	}
+	// Switching, or the Rule went back: no longer held.
+	bTransitionHeld = false;
+	HeldChanged.Reset();
+
+	switch (Step)
 	{
 	case BangoTriggerLogic::EStep::StartActivation:
 		PendingChanged = Changed;
@@ -719,6 +749,35 @@ void UBangoTriggerComponent::UpdateRule(const TArray<FChangedActor>& Changed)
 	case BangoTriggerLogic::EStep::None:
 		break;
 	}
+}
+
+bool UBangoTriggerComponent::MustHold(bool bActivating) const
+{
+	if (bTransitionScriptsInterruptible)
+	{
+		return false;
+	}
+	// Activating waits for On Deactivated; deactivating, for On Activated.
+	return RunningScriptId(bActivating ? DeactivatedScriptHandle : ActivatedScriptHandle) != 0;
+}
+
+void UBangoTriggerComponent::ReleaseHold()
+{
+	// Those who changed while held, if they still have: for an activation, those now actual; for a deactivation, those
+	// not (or destroyed).
+	const bool bActivating = State == EBangoTriggerState::Idle;
+	TArray<FChangedActor> Changed;
+	for (const FChangedActor& Entry : HeldChanged)
+	{
+		const bool bIsActual = Entry.Actor.IsValid() && Actual.ContainsByPredicate([&Entry](const FActualActor& Actor) { return Actor.Actor == Entry.Actor; });
+		if (bIsActual == bActivating)
+		{
+			Changed.Add(Entry);
+		}
+	}
+	bTransitionHeld = false;
+	HeldChanged.Reset();
+	UpdateRule(Changed);
 }
 
 void UBangoTriggerComponent::StartActivation(double Now)
@@ -985,6 +1044,9 @@ void UBangoTriggerComponent::ForceActivate()
 {
 	if (bRunning && (State == EBangoTriggerState::Undetermined || State == EBangoTriggerState::Idle || State == EBangoTriggerState::Activating))
 	{
+		// Never held.
+		bTransitionHeld = false;
+		HeldChanged.Reset();
 		PendingChanged.Reset();
 		ActivateTrigger(false);
 	}
@@ -994,6 +1056,8 @@ void UBangoTriggerComponent::ForceDeactivate()
 {
 	if (bRunning && (State == EBangoTriggerState::Undetermined || State == EBangoTriggerState::Active || State == EBangoTriggerState::Deactivating))
 	{
+		bTransitionHeld = false;
+		HeldChanged.Reset();
 		PendingChanged.Reset();
 		DeactivateTrigger(false);
 	}
@@ -1010,6 +1074,8 @@ void UBangoTriggerComponent::ResetTrigger()
 	Potential.Reset();
 	Actual.Reset();
 	PendingChanged.Reset();
+	bTransitionHeld = false;
+	HeldChanged.Reset();
 	State = GetStartingState();
 	ActivationCount = 0;
 	PausedTimerLeft = -1.0;
